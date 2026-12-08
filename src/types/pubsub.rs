@@ -21,6 +21,9 @@ use types::{
         LightClientOptimisticUpdate, SignedAggregateAndProof, SignedBeaconBlock,
     },
     deneb::containers::SignedBeaconBlock as DenebBeaconBlock,
+    eip8321::containers::{
+        SignedBeaconBlock as Eip8321SignedBeaconBlock, SignedRandaoCommitmentRegistration,
+    },
     electra::containers::{
         AttesterSlashing as ElectraAttesterSlashing,
         SignedAggregateAndProof as ElectraSignedAggregateAndProof,
@@ -84,6 +87,9 @@ pub enum PubsubMessage<P: Preset> {
     PayloadAttestationMessage(Arc<PayloadAttestationMessage>),
     /// Gossipsub message providing notification of a proposer preference.
     ProposerPreferences(Arc<SignedProposerPreferences>),
+    /// Gossipsub message providing notification of a validator's hash-chain RANDAO
+    /// commitment registration.
+    RandaoCommitmentRegistration(Arc<SignedRandaoCommitmentRegistration>),
 }
 
 // Implements the `DataTransform` trait of gossipsub to employ snappy compression
@@ -184,6 +190,9 @@ impl<P: Preset> PubsubMessage<P> {
             PubsubMessage::ExecutionPayload(_) => GossipKind::ExecutionPayload,
             PubsubMessage::PayloadAttestationMessage(_) => GossipKind::PayloadAttestationMessage,
             PubsubMessage::ProposerPreferences(_) => GossipKind::ProposerPreferences,
+            PubsubMessage::RandaoCommitmentRegistration(_) => {
+                GossipKind::RandaoCommitmentRegistration
+            }
         }
     }
 
@@ -224,7 +233,7 @@ impl<P: Preset> PubsubMessage<P> {
                                         .map_err(|e| format!("{:?}", e))?,
                                 )
                             }
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Eip8321) => {
                                 ensure_max_message_size(
                                     "SignedAggregateAndProof",
                                     "MAX_SIGNED_AGGREGATE_AND_PROOF_SIZE",
@@ -265,7 +274,9 @@ impl<P: Preset> PubsubMessage<P> {
                                     Arc::new(attestation),
                                 ))
                             }
-                            Some(Phase::Electra) | Some(Phase::Fulu) | Some(Phase::Gloas) => {
+                            Some(Phase::Electra)
+                            | Some(Phase::Fulu)
+                            | Some(Phase::Gloas | Phase::Eip8321) => {
                                 let single_attestation = SingleAttestation::from_ssz_default(data)
                                     .map_err(|e| format!("{:?}", e))?;
 
@@ -318,6 +329,10 @@ impl<P: Preset> PubsubMessage<P> {
                                 GloasSignedBeaconBlock::from_ssz_default(data)
                                     .map_err(|e| format!("{:?}", e))?,
                             ),
+                            Some(Phase::Eip8321) => SignedBeaconBlock::Eip8321(
+                                Eip8321SignedBeaconBlock::from_ssz_default(data)
+                                    .map_err(|e| format!("{:?}", e))?,
+                            ),
                             None => {
                                 return Err(format!(
                                     "Unknown gossipsub fork digest: {:?}",
@@ -329,7 +344,7 @@ impl<P: Preset> PubsubMessage<P> {
                     }
                     GossipKind::DataColumnSidecar(subnet_id) => {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Eip8321) => {
                                 ensure_max_message_size(
                                     "DataColumnSidecar",
                                     "MAX_DATA_COLUMN_SIDECAR_SIZE",
@@ -420,7 +435,7 @@ impl<P: Preset> PubsubMessage<P> {
                             // [Modified in Gloas:EIP7688] Gloas and Electra produce the same
                             // SSZ bytes but different hash tree roots, so the variant must be
                             // chosen by fork.
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Eip8321) => {
                                 ensure_max_message_size(
                                     "AttesterSlashing",
                                     "MAX_ATTESTER_SLASHING_SIZE",
@@ -498,10 +513,12 @@ impl<P: Preset> PubsubMessage<P> {
                                 .map(LightClientFinalityUpdate::Fulu)
                                 .map_err(|e| format!("{:?}", e))?
                                 .into(),
-                            Some(Phase::Gloas) => SszReadDefault::from_ssz_default(data)
-                                .map(LightClientFinalityUpdate::Gloas)
-                                .map_err(|e| format!("{:?}", e))?
-                                .into(),
+                            Some(Phase::Gloas | Phase::Eip8321) => {
+                                SszReadDefault::from_ssz_default(data)
+                                    .map(LightClientFinalityUpdate::Gloas)
+                                    .map_err(|e| format!("{:?}", e))?
+                                    .into()
+                            }
                             None => {
                                 return Err(format!(
                                     "light_client_finality_update topic invalid for given fork digest {:?}",
@@ -541,9 +558,11 @@ impl<P: Preset> PubsubMessage<P> {
                             Some(Phase::Fulu) => SszReadDefault::from_ssz_default(data)
                                 .map(LightClientOptimisticUpdate::Fulu)
                                 .map_err(|e| format!("{:?}", e))?,
-                            Some(Phase::Gloas) => SszReadDefault::from_ssz_default(data)
-                                .map(LightClientOptimisticUpdate::Gloas)
-                                .map_err(|e| format!("{:?}", e))?,
+                            Some(Phase::Gloas | Phase::Eip8321) => {
+                                SszReadDefault::from_ssz_default(data)
+                                    .map(LightClientOptimisticUpdate::Gloas)
+                                    .map_err(|e| format!("{:?}", e))?
+                            }
                             None => {
                                 return Err(format!(
                                     "light_client_optimistic_update topic invalid for given fork digest {:?}",
@@ -558,7 +577,7 @@ impl<P: Preset> PubsubMessage<P> {
                     }
                     GossipKind::ExecutionPayloadBid => {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Eip8321) => {
                                 ensure_max_message_size(
                                     "SignedExecutionPayloadBid",
                                     "MAX_SIGNED_EXECUTION_PAYLOAD_BID_SIZE",
@@ -589,7 +608,7 @@ impl<P: Preset> PubsubMessage<P> {
                     }
                     GossipKind::ExecutionPayload => {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Eip8321) => {
                                 let execution_payload_envelope = Arc::new(
                                     SignedExecutionPayloadEnvelope::from_ssz_default(data)
                                         .map_err(|e| format!("{:?}", e))?,
@@ -613,7 +632,7 @@ impl<P: Preset> PubsubMessage<P> {
                     }
                     GossipKind::PayloadAttestationMessage => {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Eip8321) => {
                                 let payload_attestation = Arc::new(
                                     PayloadAttestationMessage::from_ssz_default(data)
                                         .map_err(|e| format!("{:?}", e))?,
@@ -639,7 +658,7 @@ impl<P: Preset> PubsubMessage<P> {
                     }
                     GossipKind::ProposerPreferences => {
                         match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
-                            Some(Phase::Gloas) => {
+                            Some(Phase::Gloas | Phase::Eip8321) => {
                                 let signed_proposer_preferences =
                                     SignedProposerPreferences::from_ssz_default(data)
                                         .map_err(|e| format!("{:?}", e))?;
@@ -658,6 +677,30 @@ impl<P: Preset> PubsubMessage<P> {
                             )
                             | None => Err(format!(
                                 "proposer_preferences topic invalid for given fork digest {:?}",
+                                gossip_topic.fork_digest
+                            )),
+                        }
+                    }
+                    GossipKind::RandaoCommitmentRegistration => {
+                        match fork_context.get_fork_from_context_bytes(gossip_topic.fork_digest) {
+                            Some(Phase::Eip8321) => {
+                                SignedRandaoCommitmentRegistration::from_ssz_default(data)
+                                    .map(Arc::new)
+                                    .map(PubsubMessage::RandaoCommitmentRegistration)
+                                    .map_err(|e| format!("{:?}", e))
+                            }
+                            Some(
+                                Phase::Phase0
+                                | Phase::Altair
+                                | Phase::Bellatrix
+                                | Phase::Capella
+                                | Phase::Deneb
+                                | Phase::Electra
+                                | Phase::Fulu
+                                | Phase::Gloas,
+                            )
+                            | None => Err(format!(
+                                "randao_commitment_registration topic invalid for given fork digest {:?}",
                                 gossip_topic.fork_digest
                             )),
                         }
@@ -692,6 +735,7 @@ impl<P: Preset> PubsubMessage<P> {
             PubsubMessage::ExecutionPayload(data) => data.to_ssz(),
             PubsubMessage::PayloadAttestationMessage(data) => data.to_ssz(),
             PubsubMessage::ProposerPreferences(data) => data.to_ssz(),
+            PubsubMessage::RandaoCommitmentRegistration(data) => data.to_ssz(),
         }
     }
 }
@@ -799,6 +843,13 @@ impl<P: Preset> std::fmt::Display for PubsubMessage<P> {
                     f,
                     "Proposer Preference: slot: {}, validator_index: {}",
                     data.message.proposal_slot, data.message.validator_index,
+                )
+            }
+            PubsubMessage::RandaoCommitmentRegistration(data) => {
+                write!(
+                    f,
+                    "RANDAO Commitment Registration: validator_index: {}, commitment: {:?}",
+                    data.message.validator_index, data.message.commitment,
                 )
             }
         }

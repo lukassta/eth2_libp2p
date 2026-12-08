@@ -50,6 +50,8 @@ pub struct GossipCache {
     payload_attestation_message: Option<Duration>,
     /// Timeout for proposer preferences.
     proposer_preferences: Option<Duration>,
+    /// Timeout for hash-chain RANDAO commitment registrations.
+    randao_commitment_registration: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -87,6 +89,8 @@ pub struct GossipCacheBuilder {
     payload_attestation_message: Option<Duration>,
     /// Timeout for proposer preferences.
     proposer_preferences: Option<Duration>,
+    /// Timeout for hash-chain RANDAO commitment registrations.
+    randao_commitment_registration: Option<Duration>,
 }
 
 #[allow(dead_code)]
@@ -187,6 +191,12 @@ impl GossipCacheBuilder {
         self
     }
 
+    /// Timeout for RANDAO commitment registration messages.
+    pub fn randao_commitment_registration_timeout(mut self, timeout: Duration) -> Self {
+        self.randao_commitment_registration = Some(timeout);
+        self
+    }
+
     pub fn build(self) -> GossipCache {
         let GossipCacheBuilder {
             default_timeout,
@@ -206,6 +216,7 @@ impl GossipCacheBuilder {
             execution_payload,
             payload_attestation_message,
             proposer_preferences,
+            randao_commitment_registration,
         } = self;
         GossipCache {
             expirations: DelayQueue::default(),
@@ -226,6 +237,7 @@ impl GossipCacheBuilder {
             execution_payload: execution_payload.or(default_timeout),
             payload_attestation_message: payload_attestation_message.or(default_timeout),
             proposer_preferences: proposer_preferences.or(default_timeout),
+            randao_commitment_registration: randao_commitment_registration.or(default_timeout),
         }
     }
 }
@@ -256,6 +268,7 @@ impl GossipCache {
             GossipKind::ExecutionPayload => self.execution_payload,
             GossipKind::PayloadAttestationMessage => self.payload_attestation_message,
             GossipKind::ProposerPreferences => self.proposer_preferences,
+            GossipKind::RandaoCommitmentRegistration => self.randao_commitment_registration,
         };
         let Some(expire_timeout) = expire_timeout else {
             return;

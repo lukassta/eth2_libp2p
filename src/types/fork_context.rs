@@ -205,12 +205,14 @@ mod tests {
     use super::*;
     use types::{
         config::{BlobScheduleEntry, Config},
-        phase0::consts::GENESIS_EPOCH,
+        phase0::consts::{FAR_FUTURE_EPOCH, GENESIS_EPOCH},
         preset::Mainnet,
     };
 
     fn make_chain_config() -> Arc<Config> {
         let mut chain_config = Config::mainnet().rapid_upgrade();
+        // These tests treat Gloas as the last fork, followed only by BPO forks.
+        chain_config.eip8321_fork_epoch = FAR_FUTURE_EPOCH;
         chain_config.blob_schedule = vec![
             BlobScheduleEntry::new(6, 12),
             BlobScheduleEntry::new(50, 24),
